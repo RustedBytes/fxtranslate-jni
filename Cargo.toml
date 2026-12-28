@@ -1,0 +1,48 @@
+[package]
+name = "fxtranslate-jni"
+version = "0.1.0"
+edition = "2024"
+description = "JNI bindings for the fxtranslate on-device translation engine, for Android apps."
+license = "MPL-2.0"
+repository = "https://github.com/RustedBytes/fxtranslate-jni"
+readme = "README.md"
+keywords = ["translation", "android", "jni", "machine-translation", "offline"]
+categories = ["text-processing", "api-bindings"]
+publish = false
+
+[lib]
+# cdylib: the libfxtranslate_jni.so loaded by the Android app.
+# rlib: lets `cargo test` exercise the Rust side on the host.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["icu"]
+# Unicode sentence segmentation for `translateLong` (multi-sentence input).
+# Without it a simpler built-in segmenter is used. Adds ~1-2 MB to the .so.
+icu = ["fxtranslate/icu-segmenter"]
+# Built-in HTTPS downloader for Mozilla's model catalog (Remote Settings + CDN).
+# Off by default: that hosting is meant for Firefox, so ship or mirror your own
+# models and load them from disk instead (see README).
+net = ["fxtranslate/net"]
+# Native SIMD int8 GEMM. On arm64 this is compiled for ARMv8.6 i8mm and crashes
+# (SIGILL) on CPUs without it, so build it only as the separate i8mm variant
+# (scripts/build-android.sh does that); the Java loader picks it at runtime.
+simd = ["fxtranslate/gemmology"]
+# Data-parallel batch translation across CPU cores (`Translator.setThreads`).
+threads = ["fxtranslate/threads"]
+
+[dependencies]
+fxtranslate = { version = "0.5.1", default-features = false, features = ["download", "mmap", "lean-embed"] }
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# panic must stay "unwind": every JNI entry point catches panics and rethrows
+# them as Java exceptions instead of aborting the app.
+
+[[example]]
+name = "fetch_models"
+required-features = ["net"]

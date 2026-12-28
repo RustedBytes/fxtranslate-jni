@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-features --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test --all-features
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+      - run: cargo install cargo-ndk --locked
+      - name: Build portable + i8mm libraries
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: ./scripts/build-android.sh
+      - name: Check 16 KB alignment and no libc++_shared dependency
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          readelf="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in $(find android/src/main/jniLibs -name '*.so'); do
+            echo "$so"
+            ! "$readelf" -d "$so" | grep -q 'libc++_shared'
+            "$readelf" -lW "$so" | awk '$1=="LOAD" && $NF!="0x4000" {bad=1} END {exit bad}'
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jniLibs
+          path: android/src/main/jniLibs
