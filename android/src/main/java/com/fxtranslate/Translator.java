@@ -1,7 +1,6 @@
 package com.fxtranslate;
 
 import java.io.File;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * An on-device translation model for one language pair, backed by the
@@ -12,6 +11,18 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * translator is thread-safe; several threads may translate at once. Call
  * {@link #close()} to free the native memory when done (or use
  * try-with-resources / Kotlin {@code use}).
+ *
+ * <p>Memory safety: this object holds only an opaque ID, never a native
+ * pointer. Using a closed translator throws {@link IllegalStateException};
+ * closing one while another thread is translating is safe (that translation
+ * finishes, then the model is freed). A translator that is never closed is
+ * freed once it is garbage collected, with a warning in logcat; that is a
+ * safety net, not a substitute for {@code close()}, because the GC does not
+ * know how much native memory a model holds and may run late.
+ *
+ * <p>Errors: {@link IllegalArgumentException} for invalid arguments (e.g. a
+ * malformed language code), {@link NullPointerException} for nulls,
+ * {@link TranslatorException} when a model cannot be loaded or used.
  *
  * <pre>{@code
  * File models = new File(context.getFilesDir(), "models");
@@ -50,11 +61,13 @@ public final class Translator implements AutoCloseable {
         }
     }
 
-    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-    private long handle;
+    /** Owns the native registry ID; frees it on close() or garbage collection. */
+    private final NativeCleaner.Ref ref;
 
     private Translator(long handle) {
-        this.handle = handle;
+        // The freer is a static method: capturing `this` would keep the
+        // translator reachable forever and the cleanup would never run.
+        this.ref = NativeCleaner.register(this, handle, Translator::nativeFree, "Translator");
     }
 
     // ---- loading ---------------------------------------------------------------
@@ -123,12 +136,7 @@ public final class Translator implements AutoCloseable {
      */
     public String translate(String text) {
         requireNonNull(text, "text");
-        lock.readLock().lock();
-        try {
-            return nativeTranslate(liveHandle(), text);
-        } finally {
-            lock.readLock().unlock();
-        }
+        return nativeTranslate(liveHandle(), text);
     }
 
     /**
@@ -137,12 +145,7 @@ public final class Translator implements AutoCloseable {
      */
     public String translateLong(String text) {
         requireNonNull(text, "text");
-        lock.readLock().lock();
-        try {
-            return nativeTranslateLong(liveHandle(), text);
-        } finally {
-            lock.readLock().unlock();
-        }
+        return nativeTranslateLong(liveHandle(), text);
     }
 
     /**
@@ -153,36 +156,35 @@ public final class Translator implements AutoCloseable {
     public String[] translateBatch(String[] texts) {
         requireNonNull(texts, "texts");
         for (String t : texts) requireNonNull(t, "texts element");
-        lock.readLock().lock();
-        try {
-            return nativeTranslateBatch(liveHandle(), texts);
-        } finally {
-            lock.readLock().unlock();
-        }
+        return nativeTranslateBatch(liveHandle(), texts);
     }
 
     /** The intermediate language when this translator chains two models, else null. */
     public String pivot() {
-        lock.readLock().lock();
-        try {
-            return nativePivot(liveHandle());
-        } finally {
-            lock.readLock().unlock();
-        }
+        return nativePivot(liveHandle());
     }
 
-    /** Frees the native model. Waits for in-flight translations; safe to call twice. */
+    /**
+     * Releases the native model. Translations already running on other threads
+     * complete first; the memory is freed when the last one returns. Safe to
+     * call more than once.
+     */
     @Override
     public void close() {
-        lock.writeLock().lock();
-        try {
-            if (handle != 0) {
-                nativeFree(handle);
-                handle = 0;
-            }
-        } finally {
-            lock.writeLock().unlock();
-        }
+        ref.close();
+    }
+
+    /** Whether {@link #close()} has been called. */
+    public boolean isClosed() {
+        return ref.id() == 0;
+    }
+
+    /**
+     * Number of translators currently open in this process, for spotting leaks
+     * (translators that were never closed) in tests or debug builds.
+     */
+    public static int openCount() {
+        return nativeOpenCount();
     }
 
     /**
@@ -198,9 +200,14 @@ public final class Translator implements AutoCloseable {
         return NativeLibrary.variant();
     }
 
+    /**
+     * The current ID. If another thread closes the translator right after this
+     * read, the native side rejects the stale ID with IllegalStateException.
+     */
     private long liveHandle() {
-        if (handle == 0) throw new IllegalStateException("Translator is closed");
-        return handle;
+        long h = ref.id();
+        if (h == 0) throw new IllegalStateException("Translator is closed");
+        return h;
     }
 
     static <T> T requireNonNull(T value, String name) {
@@ -219,13 +226,20 @@ public final class Translator implements AutoCloseable {
 
     private static native void nativeFree(long handle);
 
-    private static native String nativeTranslate(long handle, String text);
+    // Per-translator calls are instance methods on purpose: JNI passes `this`
+    // into the call, which keeps the translator reachable (so it cannot be
+    // garbage collected and cleaned up) until the call returns. A static
+    // method would leave a window after liveHandle() where it could be.
+    // (Reference.reachabilityFence would do the same, but needs API 28.)
+    private native String nativeTranslate(long handle, String text);
 
-    private static native String nativeTranslateLong(long handle, String text);
+    private native String nativeTranslateLong(long handle, String text);
 
-    private static native String[] nativeTranslateBatch(long handle, String[] texts);
+    private native String[] nativeTranslateBatch(long handle, String[] texts);
 
-    private static native String nativePivot(long handle);
+    private native String nativePivot(long handle);
 
     private static native String nativeBackend();
+
+    private static native int nativeOpenCount();
 }

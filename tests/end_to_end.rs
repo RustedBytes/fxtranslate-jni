@@ -6,7 +6,11 @@
 
 use std::path::PathBuf;
 
-use fxtranslate_jni::translator::{self, Options, Translator, net};
+use fxtranslate_jni::translator::{self, LangCode, Options, Translator, net};
+
+fn lang(code: &str) -> LangCode {
+    LangCode::parse(code).unwrap()
+}
 
 fn cache_dir() -> PathBuf {
     std::env::var_os("FXT_TEST_CACHE")
@@ -18,14 +22,15 @@ fn cache_dir() -> PathBuf {
 #[ignore = "downloads models"]
 fn download_load_and_translate() {
     let root = cache_dir();
-    assert_eq!(net::download(&root, "en", "es").unwrap(), None);
+    let (en, es) = (lang("en"), lang("es"));
+    assert_eq!(net::download(&root, &en, &es).unwrap(), None);
     assert!(
         translator::cached_pairs(&root)
             .unwrap()
             .contains(&"en-es".to_string())
     );
 
-    let t = Translator::from_cache(&root, "en", "es", Options::default()).unwrap();
+    let t = Translator::from_cache(&root, &en, &es, Options::default()).unwrap();
     let out = t.translate("The weather is nice today.");
     println!("translate: {out}");
     assert!(!out.is_empty() && out != "The weather is nice today.");
@@ -51,7 +56,7 @@ fn bundled_models_including_pivot() {
     let pairs = translator::cached_pairs(&root).unwrap();
     assert_eq!(pairs, ["de-en", "en-es"]);
 
-    let t = Translator::from_cache(&root, "de", "es", Options::default()).unwrap();
+    let t = Translator::from_cache(&root, &lang("de"), &lang("es"), Options::default()).unwrap();
     assert_eq!(t.pivot(), Some("en"));
     let out = t.translate("Das Wetter ist heute schön.");
     println!("de->es via en: {out}");

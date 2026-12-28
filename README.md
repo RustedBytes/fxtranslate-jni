@@ -90,8 +90,9 @@ Other ways to load:
   are cached.
 
 Keep one `Translator` per pair alive and reuse it: loading costs far more than a
-translation. It is safe to share across threads; `close()` waits for in-flight calls.
-Failures throw `com.fxtranslate.TranslatorException` (unchecked).
+translation. It is safe to share across threads, and `close()` is safe even while
+other threads are translating. Failures throw `com.fxtranslate.TranslatorException`
+(unchecked); bad arguments throw `IllegalArgumentException` (see [Safety](#safety)).
 
 ## Pre-installed models
 
@@ -133,6 +134,35 @@ Play caps the compressed base download at 200 MB. For more pairs, move
 files are read through the same `AssetManager`, so `ModelAssets.install` works
 unchanged.
 
+## Safety
+
+- **No pointers in Java.** A `Translator` holds an opaque ID into a native
+  registry. Using a closed translator throws `IllegalStateException`; closing
+  twice is a no-op; stale or made-up IDs are rejected, never dereferenced.
+- **Close is safe under concurrency.** A running translation keeps its model
+  alive, so `close()` on another thread never frees memory in use.
+- **Forgotten translators are freed.** A `Translator` that is garbage collected
+  without `close()` has its model freed by a background cleaner, on every API
+  level (`java.lang.ref.Cleaner` needs API 33, so it is built on
+  `PhantomReference`), and a warning is logged. Still call `close()`: the GC does
+  not see native memory and may run late. `Translator.openCount()` helps spot leaks.
+- **`unsafe` is denied crate-wide.** The exceptions are `#[unsafe(no_mangle)]` on
+  the JNI exports and one documented `unsafe impl Send` in `src/handles.rs`; CI
+  fails on any other `unsafe` code.
+- **Checked JNI signatures.** JNI binds by name only, so a type mismatch between
+  Java and Rust would corrupt memory. `scripts/check-jni.py` (run in CI)
+  compares every native method's parameter and return types.
+- **Validated inputs.** Language codes and pair names are parsed into types that
+  cannot contain `.`, `/` or `\`, so they can never escape the model directory.
+  Thread counts are range-checked.
+- **Errors, not crashes.** Panics and errors become Java exceptions:
+  `IllegalArgumentException`, `NullPointerException`, `IllegalStateException`, or
+  `TranslatorException`.
+- **Verified model files.** `ModelAssets` checks every file's SHA-256 while
+  copying, and only moves verified files into place. Files are always replaced,
+  never rewritten in place, since rewriting a memory-mapped model would crash
+  with SIGBUS. The same holds for the `net` downloader.
+
 ## Getting models
 
 Models are the Firefox Translations models (see the
@@ -155,6 +185,7 @@ ModelCache.listCached(models); ModelCache.remove(models, "en-uk")
 
 ```console
 $ cargo test
+$ ./scripts/jvm-test.sh   # Java wrappers + native library on a desktop JVM (JDK 11+)
 $ FXT_TEST_CACHE=/tmp/fxt-models cargo test --release --features net --test end_to_end download -- --ignored
 $ OUT=/tmp/fxt-bundle ./scripts/fetch-models.sh en-es de-es
 $ FXT_BUNDLE_DIR=/tmp/fxt-bundle cargo test --release --features net --test end_to_end bundled -- --ignored

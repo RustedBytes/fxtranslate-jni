@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fxtranslate::cache::sha256_hex;
-use fxtranslate_jni::translator::net;
+use fxtranslate_jni::translator::{LangCode, net};
 
 pub const INDEX: &str = "fxtranslate-index.txt";
 
@@ -36,7 +36,9 @@ fn run() -> Result<(), String> {
         let (src, trg) = pair
             .split_once('-')
             .ok_or_else(|| format!("bad pair {pair:?}, expected e.g. en-uk"))?;
-        match net::download(&out, src, trg)? {
+        let src = LangCode::parse(src).map_err(|e| e.to_string())?;
+        let trg = LangCode::parse(trg).map_err(|e| e.to_string())?;
+        match net::download(&out, &src, &trg).map_err(|e| e.to_string())? {
             None => println!("{pair}: direct model"),
             Some(pivot) => println!("{pair}: via {pivot} ({src}-{pivot} + {pivot}-{trg})"),
         }

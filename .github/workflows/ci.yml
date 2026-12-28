@@ -18,9 +18,39 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
+      - name: JNI signatures match the Java declarations
+        run: python3 scripts/check-jni.py
+      - name: No unsafe code outside src/handles.rs
+        run: |
+          # `#[unsafe(no_mangle)]` on exports is fine; unsafe blocks, fns, impls
+          # and traits are only allowed in the one documented place.
+          if grep -rnE '\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)' src --include='*.rs' \
+              | grep -vE '^[^:]+:[0-9]+:\s*//' | grep -v '^src/handles.rs:'; then
+            echo "::error::unsafe code outside src/handles.rs"
+            exit 1
+          fi
       - run: cargo clippy --all-features --all-targets -- -D warnings
       - run: cargo test
       - run: cargo test --all-features
+
+  jvm:
+    # The Java wrappers against the real native library: translation,
+    # validation, lifecycle, close under concurrency, GC cleanup, ModelAssets.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Cache test models
+        uses: actions/cache@v4
+        with:
+          path: target/test-models
+          key: test-models-en-es-de-es-v1
+      - run: ./scripts/jvm-test.sh
 
   android:
     runs-on: ubuntu-latest
