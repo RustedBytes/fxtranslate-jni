@@ -1,3 +1,4 @@
 /target
 /android/src/main/jniLibs
 /android/src/main/assets/fxtranslate-models
+/dist

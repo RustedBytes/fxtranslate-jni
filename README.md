@@ -16,6 +16,20 @@ scripts/build-android.sh   build the .so files
 scripts/fetch-models.sh    download chosen pairs into the app's assets
 ```
 
+## Prebuilt releases
+
+Each [release](https://github.com/RustedBytes/fxtranslate-jni/releases) has zips with
+the `.so` files for arm64-v8a, armeabi-v7a, x86_64 and x86, plus the Java wrappers:
+
+- `fxtranslate-jni-<version>-android.zip`: for apps that ship or bundle their own models
+- `fxtranslate-jni-<version>-android-net.zip`: adds `ModelCache.download`, for development
+
+Copy `jniLibs/` to `app/src/main/jniLibs/` and `java/` to `app/src/main/java/`.
+
+To cut a release, bump `version` in `Cargo.toml`, commit, then
+`git tag v0.1.0 && git push origin v0.1.0`. The tag must match the `Cargo.toml` version.
+You can build the same zip locally with `./scripts/package-release.sh v0.1.0 [offline|net]`.
+
 ## Build
 
 Requires the Android NDK, `cargo install cargo-ndk`, and
